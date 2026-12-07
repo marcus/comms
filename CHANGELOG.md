@@ -1,5 +1,9 @@
 # Changelog
 
+## [Unreleased]
+
+- Route a topic whose name contains `/` by that name. `topic get`, `follow`, `unfollow`, `update`, `archive` and `topic messages` answered `route not found` for a topic such as `team/build`, although `topic create` accepted the name; only the stable ID worked. The escaped `%2F` now stays inside its path segment. An unescaped extra slash is still an unknown route.
+
 ## [1.10.0] - 2026-11-03
 
 - Add `comms react MESSAGE_ID EMOJI [--remove]` and HTTP API parity for emoji or short-label acknowledgements. Repeated additions and removals are no-ops; reactions never create messages or advance read receipts. Message reads show each reaction, its agent, and its timestamp.

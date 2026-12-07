@@ -154,7 +154,7 @@ func newHandler(service *app.Service, life Lifecycle, unix bool) http.Handler {
 func (h *Handler) findOperation(r *http.Request) (*help.Operation, bool) {
 	pathKnown := false
 	for _, candidate := range help.Operations() {
-		if candidate.HTTP == nil || !matchPath(candidate.HTTP.Path, r.URL.Path) {
+		if candidate.HTTP == nil || !matchPath(candidate.HTTP.Path, r.URL.EscapedPath()) {
 			continue
 		}
 		if candidate.UnixOnly && !h.unix {
