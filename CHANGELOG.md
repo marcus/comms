@@ -4,6 +4,8 @@
 
 - Route a topic whose name contains `/` by that name. `topic get`, `follow`, `unfollow`, `update`, `archive` and `topic messages` answered `route not found` for a topic such as `team/build`, although `topic create` accepted the name; only the stable ID worked. The escaped `%2F` now stays inside its path segment. An unescaped extra slash is still an unknown route.
 - Remove recorded idempotency responses older than 24 hours during `comms purge`. Each record stores the full response of its mutation, so every published body stayed on disk indefinitely, after its message expired and was purged, and the table grew by one row per CLI mutation. Replays inside the window are unchanged; a `(client_id, request_id)` repeated after it is executed again. No schema change; `--dry-run` deletes nothing.
+- Show positional arguments as positionals in command help. `comms react --help` no longer lists a `--reaction` flag the CLI rejects; the same correction applies to `join` (`HANDLE`), `topic create` (`NAME`), `publish` (`TOPIC`), `send` (`@AGENT ...`), `search` (`QUERY`) and `agents` (`--all`, shown before as `--include-retired`). A registry test keeps every help label in step with its synopsis. Capability and OpenAPI documents are unchanged.
+- Answer an empty message, topic or agent identifier with `invalid_argument` (HTTP 400, exit 2) and a message naming the missing value, on every route that takes one. Previously the request fell through to a redirect or a neighbouring route and surfaced as `internal`, `method_not_allowed` or a misleading `not_found`. Fixes #15.
 
 ## [1.10.0] - 2026-11-03
 
