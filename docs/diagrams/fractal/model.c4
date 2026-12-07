@@ -1,0 +1,333 @@
+// Authored architecture for Comms. Evidence paths are relative to the repository root.
+specification {
+  element actor
+  element subsystem
+  element component
+  element adapter
+  element port
+  element service
+  element store
+  relationship calls
+  relationship sends
+  relationship reads
+  relationship writes
+  relationship streams
+  relationship manages
+  relationship notifies
+  relationship supplies
+  relationship implements
+  tag current
+  tag proposed
+}
+
+model {
+  agent = actor 'Agent Session' {
+    description 'An independent Claude Code, Codex, Gemini, or scripted session that joins with a handle and exchanges messages.'
+    metadata { uid 'agent' fractalColor '#759EB5' evidence ['README.md', 'internal/help/render.go'] }
+  }
+
+  operator = actor 'Operator' {
+    description 'A human who observes all traffic, inspects receipts, and administers the local service.'
+    metadata { uid 'operator' fractalColor '#759EB5' evidence ['README.md', 'internal/cli/cli.go'] }
+  }
+
+  cli = subsystem 'comms CLI' {
+    description 'Thin client process: parses flags, resolves identity, ensures a ready daemon, and renders human or JSON output. Never opens SQLite.'
+    metadata { uid 'cli' fractalColor '#759EB5' evidence ['cmd/comms/main.go', 'internal/cli/cli.go', 'AGENTS.md'] }
+
+    dispatch = component 'Command Dispatch & Output' {
+      description 'Routes each verb to a request, classifies exit codes 0-5, and renders the stable JSON envelope or human text.'
+      metadata { uid 'cli.dispatch' fractalColor '#759EB5' evidence ['internal/cli/cli.go'] }
+    }
+
+    identity = component 'Identity Resolution' {
+      description 'Chooses the acting agent from --as, COMMS_AGENT_ID, COMMS_CONTEXT, or the default context file, in that order.'
+      metadata { uid 'cli.identity' fractalColor '#759EB5' evidence ['internal/cli/context.go'] }
+    }
+
+    lifecycle = component 'Daemon Lifecycle Reconciler' {
+      description 'Preflights GET /v1/hello, decides none / auto-replace / refuse, and spawns a detached daemon child under a lifecycle lock.'
+      metadata { uid 'cli.lifecycle' fractalColor '#759EB5' evidence ['internal/cli/lifecycle.go', 'internal/cli/process_unix.go', 'internal/cli/lifecycle_lock_unix.go'] }
+    }
+
+    receipts = component 'Receipt Renderer' {
+      description 'Collapses two facts per subscriber (cursor state and what reached them) into read / opened / previewed / untouched, plus non-subscribing inspectors.'
+      metadata { uid 'cli.receipts' fractalColor '#759EB5' evidence ['internal/cli/receipts.go'] }
+    }
+
+    context_file = store 'context.json' {
+      description 'Per-session identity record (agent_id, client_id, harness, project, session_ref) written by comms join.'
+      technology 'JSON file, mode 0600'
+      metadata { uid 'cli.context_file' fractalColor '#89A579' evidence ['internal/cli/context.go'] }
+    }
+  }
+
+  contract = subsystem 'Operation Registry & Generated Contracts' {
+    description 'One registry of operations drives CLI usage, agent instructions, MCP tool descriptions, OpenAPI 3.1, and HTTP query validation.'
+    metadata { uid 'contract' fractalColor '#B59669' evidence ['internal/help/registry.go'] }
+
+    registry = component 'Operation Registry' {
+      description 'Declares every operation once: parameters, locations, CLI synopsis, HTTP binding, and read/write class.'
+      metadata { uid 'contract.registry' fractalColor '#B59669' evidence ['internal/help/registry.go'] }
+    }
+
+    render = component 'Usage, Instructions & MCP Descriptions' {
+      description 'Renders CLI help, the capabilities document, agent instructions, and JSON-schema tool descriptions from the registry.'
+      metadata { uid 'contract.render' fractalColor '#B59669' evidence ['internal/help/render.go'] }
+    }
+
+    openapi = component 'OpenAPI 3.1 Generator' {
+      description 'Reflects response structs and registry parameters into the served openapi.json.'
+      metadata { uid 'contract.openapi' fractalColor '#B59669' evidence ['internal/help/openapi.go'] }
+    }
+  }
+
+  transport = subsystem 'Versioned HTTP Transport' {
+    description 'The /v1 HTTP surface shared by every client, plus the client used by the CLI. Local Unix socket by default; optional loopback TCP.'
+    metadata { uid 'transport' fractalColor '#B59669' evidence ['internal/httpapi/httpapi.go'] }
+
+    routes = component 'v1 Route Guard & Handlers' {
+      description 'Matches each request to a registry operation, rejects unknown query parameters, decodes bodies, and reads X-Comms-Agent-ID as the acting agent.'
+      metadata { uid 'transport.routes' fractalColor '#B59669' evidence ['internal/httpapi/httpapi.go'] }
+    }
+
+    envelope = component 'Envelopes & Error Classification' {
+      description 'Wraps results as {schema, data}, maps domain errors to HTTP status and stable error codes.'
+      metadata { uid 'transport.envelope' fractalColor '#B59669' evidence ['internal/httpapi/httpapi.go'] }
+    }
+
+    client = adapter 'Unix / TCP Client' {
+      description 'Sends requests over the socket, preserves the dial cause so ENOENT / ECONNREFUSED can trigger auto-start, and streams the export.'
+      metadata { uid 'transport.client' fractalColor '#B59669' evidence ['internal/httpapi/httpapi.go'] }
+    }
+  }
+
+  daemon = subsystem 'comms serve' {
+    description 'The one process that opens SQLite. Assembles store, core, and handlers; serves the socket; drains on shutdown.'
+    metadata { uid 'daemon' fractalColor '#739886' evidence ['internal/service/service.go', 'AGENTS.md'] }
+
+    runtime = component 'Process Runtime' {
+      description 'Opens the store, builds the application, mounts the handler, and shuts down in order: stop serving, drain requests, drain retrievals, close store.'
+      metadata { uid 'daemon.runtime' fractalColor '#739886' evidence ['internal/service/service.go'] }
+    }
+
+    lifecycle = component 'Lifecycle Controller' {
+      description 'Mints a random server_instance_id, reports PID / launch mode / version in the handshake, and honours a shutdown only when the expected instance matches.'
+      metadata { uid 'daemon.lifecycle' fractalColor '#739886' evidence ['internal/service/lifecycle.go', 'pkg/buildinfo/buildinfo.go'] }
+    }
+
+    listener = component 'Socket Listener' {
+      description 'Binds the Unix socket at mode 0600 (or a loopback TCP address), recovering a stale socket only after a failed connect.'
+      metadata { uid 'daemon.listener' fractalColor '#739886' evidence ['internal/service/service.go'] }
+    }
+  }
+
+  core = subsystem 'Application Core' {
+    description 'Transport-neutral use cases over narrow store interfaces. Owns validation, waits, and retrieval bookkeeping.'
+    metadata { uid 'core' fractalColor '#739886' evidence ['internal/app/app.go'] }
+
+    usecases = component 'Messaging Use Cases' {
+      description 'Join, topics, follow, publish / send / reply, inbox with body previews, threads, peek, read-through, receipts, search, observe, purge, doctor.'
+      metadata { uid 'core.usecases' fractalColor '#739886' evidence ['internal/app/app.go'] }
+    }
+
+    waits = component 'Bounded Waits' {
+      description 'agent wait and message wait subscribe to change signals before checking, then re-evaluate the store on every wake until a match or deadline. Never acknowledges.'
+      metadata { uid 'core.waits' fractalColor '#739886' evidence ['internal/app/app.go'] }
+    }
+
+    events = component 'Change Notifier' {
+      description 'Coalesced, payload-free wake-ups fired after a mutation commits. One pending signal per subscriber is enough.'
+      metadata { uid 'core.events' fractalColor '#739886' evidence ['internal/app/events.go'] }
+    }
+
+    retrieval = component 'Retrieval Recorder' {
+      description 'Records "this body or preview reached this agent" off the read path, batching writes and shedding under pressure so a read never blocks.'
+      metadata { uid 'core.retrieval' fractalColor '#739886' evidence ['internal/app/retrieval.go', 'docs/plans/implemented/message-retrieval-tracking.md'] }
+    }
+
+    ports = port 'Store Interfaces' {
+      description 'AgentStore, TopicStore, MessageStore, MaintenanceStore. The only persistence seam the core knows.'
+      metadata { uid 'core.ports' fractalColor '#739886' evidence ['internal/app/app.go'] }
+    }
+  }
+
+  domain = component 'Domain Types & Validation' {
+    description 'Agent, Topic, Subscription, Message; stable agt_ / top_ / msg_ IDs; handle and UTF-8 rules; clocks; 7-day default retention.'
+    metadata { uid 'domain' fractalColor '#739886' evidence ['internal/domain/domain.go'] }
+  }
+
+  store = subsystem 'SQLite Store Adapter' {
+    description 'Pure-Go SQLite (modernc) in WAL mode behind the core interfaces. One writer goroutine, a read-only pool, embedded migrations.'
+    metadata { uid 'store' fractalColor '#89A579' evidence ['internal/store/store.go'] }
+
+    adapter = adapter 'Adapter Open & Ownership' {
+      description 'Takes the exclusive owner flock, applies embedded migrations, opens the writer and read pool, and refuses a second owner.'
+      metadata { uid 'store.adapter' fractalColor '#89A579' evidence ['internal/store/store.go'] }
+    }
+
+    writer = component 'Single-Writer Queue' {
+      description 'A bounded channel of mutation closures drained by one goroutine. Wraps each in a transaction with idempotency-key replay; overload is a typed error.'
+      metadata { uid 'store.writer' fractalColor '#89A579' evidence ['internal/store/store.go'] }
+    }
+
+    readpool = component 'Read-Only Pool' {
+      description 'Concurrent reads over mode=ro, query_only connections so listing never waits on the writer.'
+      metadata { uid 'store.readpool' fractalColor '#89A579' evidence ['internal/store/store.go'] }
+    }
+
+    identity_queries = component 'Agents & Topics' {
+      description 'Handle aliases, external references, topic name folding, subscriptions and their read cursors.'
+      metadata { uid 'store.identity_queries' fractalColor '#89A579' evidence ['internal/store/agents_topics.go'] }
+    }
+
+    message_queries = component 'Messages, Threads & Receipts' {
+      description 'Sequence-ordered inserts, inbox and topic paging, thread trees, FTS5 search, observe, read-through, and retrieval upserts.'
+      metadata { uid 'store.message_queries' fractalColor '#89A579' evidence ['internal/store/messages.go'] }
+    }
+
+    maintenance = component 'Retention, Purge, Snapshot & Doctor' {
+      description 'Counts purgeable messages, runs purges, snapshots the store for export, and reports health checks. The daemon purges expired threads at start and on an interval after a grace period (COMMS_AUTO_PURGE, default on); comms purge stays an explicit, no-grace operation.'
+      metadata { uid 'store.maintenance' fractalColor '#89A579' evidence ['internal/store/maintenance.go', 'internal/app/autopurge.go', 'internal/service/service.go'] }
+    }
+
+    db = store 'comms.db' {
+      description 'agents, topics, subscriptions, messages, messages_fts, message_retrievals, idempotency_keys, purge_runs, schema_migrations.'
+      technology 'SQLite WAL, foreign keys on'
+      metadata { uid 'store.db' fractalColor '#89A579' evidence ['internal/store/migrations/001_initial.sql', 'internal/store/migrations/002_message_retrievals.sql'] }
+    }
+  }
+
+  state = subsystem 'Per-User Runtime Files' {
+    description 'Files under $XDG_RUNTIME_DIR/comms or ~/.local/state/comms that coordinate one daemon per user without a PID file.'
+    metadata { uid 'state' fractalColor '#89A579' evidence ['internal/service/service.go', 'internal/cli/lifecycle.go'] }
+
+    socket = store 'comms.sock' {
+      description 'Unix domain socket, mode 0600. The only path clients use to reach the service.'
+      metadata { uid 'state.socket' fractalColor '#89A579' evidence ['internal/service/service.go'] }
+    }
+
+    owner_lock = store 'comms.db.lock' {
+      description 'Advisory flock proving exclusive SQLite ownership. Released by process exit; final authority when two socket paths target one store.'
+      metadata { uid 'state.owner_lock' fractalColor '#89A579' evidence ['internal/store/store.go', 'internal/cli/lifecycle_lock_unix.go'] }
+    }
+
+    lifecycle_lock = store 'comms.sock.lifecycle.lock' {
+      description 'Serialises start and replacement across concurrent CLI invocations.'
+      metadata { uid 'state.lifecycle_lock' fractalColor '#89A579' evidence ['internal/cli/lifecycle_lock_unix.go'] }
+    }
+
+    log = store 'server.log' {
+      description 'Mode 0600 stdout/stderr of a CLI-spawned daemon child, named in startup failures.'
+      metadata { uid 'state.log' fractalColor '#89A579' evidence ['internal/cli/process_unix.go', 'internal/cli/lifecycle.go'] }
+    }
+  }
+
+  consumers = subsystem 'Other Clients & Supervisors' {
+    description 'Everything else that reaches the same versioned API or launches the daemon.'
+    metadata { uid 'consumers' fractalColor '#9A91C4' evidence ['docs/plans/active/core.md'] }
+
+    web = service 'Comms Web' {
+      description 'SvelteKit inbox and observer in its own repository; its Node server speaks the same /v1 API over the socket. Modeled separately.'
+      metadata { uid 'consumers.web' fractalColor '#9A91C4' evidence ['README.md', 'internal/app/retrieval.go'] }
+    }
+
+    supervisor = service 'OS Supervisor' {
+      description 'Homebrew services or another supervisor launching comms serve --supervised. The CLI never restarts a supervised daemon itself.'
+      metadata { uid 'consumers.supervisor' fractalColor '#9A91C4' evidence ['internal/service/lifecycle.go', 'docs/releasing.md', 'docs/plans/active/zero-setup-daemon.md'] }
+    }
+
+    mcp = adapter 'MCP Adapter' {
+      #proposed
+      description 'Phase 9 follow-on: a tool-shaped adapter generated from the registry descriptions rather than reimplementing messaging rules.'
+      metadata { uid 'consumers.mcp' fractalColor '#9A91C4' evidence ['docs/plans/active/core.md', 'internal/help/render.go'] }
+    }
+
+    rpc = adapter 'SSH RPC Adapter' {
+      #proposed
+      description 'Phase 9 follow-on: structured RPC over SSH against the same application operations.'
+      metadata { uid 'consumers.rpc' fractalColor '#9A91C4' evidence ['docs/plans/active/core.md'] }
+    }
+
+    sidecar = service 'Sidecar Integration' {
+      #proposed
+      description 'Phase 9 follow-on: Sidecar as an API client of the local service.'
+      metadata { uid 'consumers.sidecar' fractalColor '#9A91C4' evidence ['docs/plans/active/core.md'] }
+    }
+  }
+
+  // People
+  agent .calls cli.dispatch 'Runs join, publish, inbox, wait, receipts' { metadata { uid 'agent-cli' } }
+  operator .calls cli.dispatch 'Observes traffic, checks status, stops or restarts' { metadata { uid 'operator-cli' } }
+  operator .calls consumers.web 'Reads the live inbox in a browser' { metadata { uid 'operator-web' } }
+
+  // Client process
+  cli.dispatch .reads cli.identity 'Resolves the acting agent' { metadata { uid 'dispatch-identity' } }
+  cli.dispatch .writes cli.context_file 'Persists the joined identity' { metadata { uid 'dispatch-context' } }
+  cli.identity .reads cli.context_file 'Loads the default or COMMS_CONTEXT record' { metadata { uid 'identity-context' } }
+  cli.dispatch .calls cli.lifecycle 'Ensures a ready service first' { metadata { uid 'dispatch-lifecycle' } }
+  cli.dispatch .calls cli.receipts 'Renders receipt reports' { metadata { uid 'dispatch-receipts' } }
+  cli.dispatch .reads contract.render 'Prints usage, capabilities, instructions' { metadata { uid 'dispatch-render' } }
+  cli.dispatch .calls transport.client 'Sends the versioned request' { metadata { uid 'dispatch-client' } }
+  cli.lifecycle .calls transport.client 'Handshake, then conditional shutdown' { metadata { uid 'lifecycle-client' } }
+  cli.lifecycle .manages state.lifecycle_lock 'Holds the lock across start or replace' { metadata { uid 'lifecycle-lock' } }
+  cli.lifecycle .reads state.owner_lock 'Waits until the old owner releases' { metadata { uid 'lifecycle-owner-lock' } }
+  cli.lifecycle .manages daemon.runtime 'Spawns comms serve --daemon-child' { metadata { uid 'lifecycle-spawn' } }
+  cli.lifecycle .writes state.log 'Attaches child stdio to the log' { metadata { uid 'lifecycle-log' } }
+  transport.client .streams state.socket 'HTTP/1.1 over the Unix socket' { metadata { uid 'client-socket' } }
+
+  // Service process
+  daemon.listener .manages state.socket 'Binds at 0600, removes on exit' { metadata { uid 'listener-socket' } }
+  daemon.listener .calls transport.routes 'Serves every accepted connection' { metadata { uid 'listener-routes' } }
+  daemon.runtime .manages daemon.listener 'Starts and drains serving' { metadata { uid 'runtime-listener' } }
+  daemon.runtime .manages daemon.lifecycle 'Creates the instance identity' { metadata { uid 'runtime-lifecycle' } }
+  daemon.runtime .calls store.adapter 'Opens the store' { metadata { uid 'runtime-store' } }
+  daemon.runtime .calls core.usecases 'Assembles the application' { metadata { uid 'runtime-core' } }
+  daemon.runtime .writes state.log 'Logs when launched as a child' { metadata { uid 'runtime-log' } }
+  transport.routes .reads contract.registry 'Looks up the operation and its query boundary' { metadata { uid 'routes-registry' } }
+  transport.routes .reads contract.openapi 'Serves openapi.json' { metadata { uid 'routes-openapi' } }
+  transport.routes .reads contract.render 'Serves capabilities and instructions' { metadata { uid 'routes-render' } }
+  transport.routes .calls transport.envelope 'Shapes success and error responses' { metadata { uid 'routes-envelope' } }
+  transport.routes .calls daemon.lifecycle 'Handshake status; fenced admin shutdown' { metadata { uid 'routes-lifecycle' } }
+  transport.routes .calls core.usecases 'Invokes the use case' { metadata { uid 'routes-usecases' } }
+  transport.routes .calls core.waits 'Long-polls agent and message waits' { metadata { uid 'routes-waits' } }
+  daemon.lifecycle .notifies daemon.runtime 'Signals accepted shutdown' { metadata { uid 'lifecycle-runtime' } }
+
+  // Core
+  core.usecases .reads domain 'Validates entities and mints IDs' { metadata { uid 'usecases-domain' } }
+  core.usecases .calls core.ports 'Reads and mutates through interfaces' { metadata { uid 'usecases-ports' } }
+  core.usecases .notifies core.events 'Announces committed mutations' { metadata { uid 'usecases-events' } }
+  core.usecases .sends core.retrieval 'Observes bodies and previews returned' { metadata { uid 'usecases-retrieval' } }
+  core.waits .reads core.events 'Subscribes before the first check' { metadata { uid 'waits-events' } }
+  core.waits .reads core.ports 'Re-checks the predicate on each wake' { metadata { uid 'waits-ports' } }
+  core.retrieval .writes core.ports 'Flushes batched RecordRetrievals' { metadata { uid 'retrieval-ports' } }
+  store.adapter .implements core.ports 'Satisfies all four store interfaces' { metadata { uid 'adapter-ports' } }
+
+  // Store
+  store.adapter .manages state.owner_lock 'Exclusive flock for the process lifetime' { metadata { uid 'adapter-owner-lock' } }
+  store.adapter .writes store.db 'Applies embedded migrations' { metadata { uid 'adapter-migrate' } }
+  store.adapter .manages store.writer 'Starts the writer goroutine' { metadata { uid 'adapter-writer' } }
+  store.adapter .manages store.readpool 'Opens the read-only pool' { metadata { uid 'adapter-readpool' } }
+  store.identity_queries .calls store.writer 'Submits agent and topic mutations' { metadata { uid 'identity-writer' } }
+  store.identity_queries .reads store.readpool 'Lists agents, topics, subscriptions' { metadata { uid 'identity-readpool' } }
+  store.message_queries .calls store.writer 'Submits message, cursor, and retrieval writes' { metadata { uid 'messages-writer' } }
+  store.message_queries .reads store.readpool 'Pages inbox, thread, search, observe' { metadata { uid 'messages-readpool' } }
+  store.maintenance .calls store.writer 'Runs a purge' { metadata { uid 'maintenance-writer' } }
+  store.maintenance .reads store.readpool 'Counts, snapshots, health checks' { metadata { uid 'maintenance-readpool' } }
+  store.writer .writes store.db 'One transaction at a time' { metadata { uid 'writer-db' } }
+  store.readpool .reads store.db 'query_only connections' { metadata { uid 'readpool-db' } }
+
+  // Other clients
+  consumers.web .streams state.socket 'Same /v1 API over the socket' { metadata { uid 'web-socket' } }
+  consumers.supervisor .manages daemon.runtime 'Launches comms serve --supervised' { metadata { uid 'supervisor-runtime' } }
+  contract.render .supplies consumers.mcp 'Generated tool descriptions' { metadata { uid 'render-mcp' } }
+  consumers.mcp .streams state.socket 'Same /v1 API' { metadata { uid 'mcp-socket' } }
+  consumers.rpc .streams state.socket 'Same /v1 API' { metadata { uid 'rpc-socket' } }
+  consumers.sidecar .streams state.socket 'Same /v1 API' { metadata { uid 'sidecar-socket' } }
+}
+
+views {
+  view index {
+    include *
+  }
+}

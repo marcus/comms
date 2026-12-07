@@ -1,0 +1,219 @@
+{
+  "version": 1,
+  "id": "comms",
+  "title": "Comms",
+  "description": "Local-first messaging for independent agent sessions: one daemon owns SQLite, every client speaks the same versioned API.",
+  "provenance": "Authored 2026-09-11 from the Comms repository at commit 09db2ff: AGENTS.md, README.md, docs/plans, and every non-test Go file under cmd/, internal/, and pkg/. Current elements are traced to the composition root in internal/service/service.go and the CLI runner in internal/cli/cli.go. Proposed elements (MCP, SSH RPC, Sidecar) come from the phase 9 follow-on note in docs/plans/active/core.md and have no code yet. Comms Web is modeled in its own repository; it appears here only as a client. The purge description was updated 2026-12-07 for the daemon's automatic purge added in v1.11.0 (commit 3813b33); the rest of the model was not re-audited against that release. Tests and the GitHub workflow are intentionally out of scope.",
+  "boundaries": [
+    {
+      "id": "client-process",
+      "title": "Client process",
+      "description": "Runs in the caller's shell for one command. Holds no database handle; everything reaches the daemon through the socket.",
+      "kind": "process",
+      "members": [
+        "cli.dispatch",
+        "cli.identity",
+        "cli.lifecycle",
+        "cli.receipts",
+        "transport.client"
+      ],
+      "color": "#759EB5"
+    },
+    {
+      "id": "service-process",
+      "title": "Service process (sole SQLite owner)",
+      "description": "comms serve, regardless of launch mode. The only process allowed to open comms.db.",
+      "kind": "process",
+      "members": [
+        "daemon.runtime",
+        "daemon.lifecycle",
+        "daemon.listener",
+        "transport.routes",
+        "transport.envelope",
+        "core.usecases",
+        "core.waits",
+        "core.events",
+        "core.retrieval",
+        "core.ports",
+        "domain",
+        "store.adapter",
+        "store.writer",
+        "store.readpool",
+        "store.identity_queries",
+        "store.message_queries",
+        "store.maintenance"
+      ],
+      "color": "#739886"
+    },
+    {
+      "id": "write-authority",
+      "title": "Single-writer authority",
+      "description": "Every mutation is a closure drained by one goroutine inside one transaction. Handlers never open a write transaction themselves.",
+      "kind": "authority",
+      "members": [
+        "store.writer",
+        "store.db",
+        "state.owner_lock"
+      ],
+      "color": "#89A579"
+    },
+    {
+      "id": "shared-contract",
+      "title": "Shared contract",
+      "description": "Compiled into both the client and the service: one operation registry generates help, OpenAPI, MCP descriptions, and route validation.",
+      "kind": "contract",
+      "members": [
+        "contract.registry",
+        "contract.render",
+        "contract.openapi",
+        "transport.envelope"
+      ],
+      "color": "#B59669"
+    },
+    {
+      "id": "trusted-local",
+      "title": "Trusted-local socket",
+      "description": "Loopback only, mode 0600. Direct topics route traffic but are not a cryptographic privacy boundary; the operator can observe everything.",
+      "kind": "network",
+      "members": [
+        "state.socket",
+        "daemon.listener",
+        "transport.client",
+        "consumers.web",
+        "consumers.mcp",
+        "consumers.rpc",
+        "consumers.sidecar"
+      ],
+      "color": "#9A91C4"
+    },
+    {
+      "id": "user-state",
+      "title": "Per-user state directory",
+      "description": "~/.local/state/comms (or XDG equivalents). Locks, socket, log, database, and the default identity file.",
+      "kind": "storage",
+      "members": [
+        "store.db",
+        "state.socket",
+        "state.owner_lock",
+        "state.lifecycle_lock",
+        "state.log",
+        "cli.context_file"
+      ],
+      "color": "#89A579"
+    }
+  ],
+  "scenes": [
+    {
+      "id": "overview",
+      "title": "One daemon, many clients",
+      "description": "Agents and operators drive a thin CLI; the CLI, Comms Web, and future adapters all reach a single service that alone owns SQLite.",
+      "expanded": [],
+      "proposed": false,
+      "lens": "structure"
+    },
+    {
+      "id": "command-path",
+      "title": "From a command to the socket",
+      "description": "Follow comms publish on the client side: identity resolution, the readiness preflight, the request over the Unix socket, and route validation against the registry.",
+      "expanded": [
+        "cli",
+        "transport"
+      ],
+      "proposed": false,
+      "lens": "structure"
+    },
+    {
+      "id": "serving-a-request",
+      "title": "Serving a request",
+      "description": "A validated route reaches the core: envelopes and error codes, use cases over store interfaces, and long-polled waits woken by change signals.",
+      "expanded": [
+        "transport",
+        "core"
+      ],
+      "proposed": false,
+      "lens": "structure"
+    },
+    {
+      "id": "zero-setup-daemon",
+      "title": "Finding or starting the daemon",
+      "description": "How an ordinary command finds, starts, or replaces the per-user daemon without a PID file: handshake, lifecycle lock, detached child, and waiting on the owner lock.",
+      "expanded": [
+        "cli",
+        "state"
+      ],
+      "proposed": false,
+      "lens": "structure"
+    },
+    {
+      "id": "daemon-lifecycle",
+      "title": "Start, drain, and fenced shutdown",
+      "description": "Inside comms serve: the instance identity reported in every handshake, the 0600 socket, and a shutdown honoured only for the expected instance before requests, retrievals, and the store drain in order.",
+      "expanded": [
+        "daemon",
+        "state"
+      ],
+      "proposed": false,
+      "lens": "structure"
+    },
+    {
+      "id": "inside-the-core",
+      "title": "Inside the application core",
+      "description": "Use cases over store interfaces, coalesced change signals that make waits cheap, and retrieval bookkeeping kept off the read path.",
+      "scope": "core",
+      "expanded": [
+        "core"
+      ],
+      "proposed": false,
+      "lens": "structure"
+    },
+    {
+      "id": "store-seam",
+      "title": "The SQLite seam",
+      "description": "Owner lock, migrations, one writer goroutine with idempotency replay, a read-only pool, and the query modules that use them.",
+      "scope": "store",
+      "expanded": [
+        "store"
+      ],
+      "proposed": false,
+      "lens": "structure"
+    },
+    {
+      "id": "one-registry",
+      "title": "One registry, every surface",
+      "description": "The operation registry feeds CLI usage, agent instructions, OpenAPI, MCP tool descriptions, and HTTP query validation so surfaces cannot drift.",
+      "expanded": [
+        "contract",
+        "transport"
+      ],
+      "proposed": true,
+      "lens": "structure"
+    },
+    {
+      "id": "trust-boundaries",
+      "title": "Process, ownership, and trust boundaries",
+      "description": "Where the client process ends, where the sole SQLite owner begins, and what the trusted-local socket does and does not promise. Dense by design: use it in the studio.",
+      "expanded": [
+        "cli",
+        "transport",
+        "daemon",
+        "core",
+        "store",
+        "state",
+        "consumers"
+      ],
+      "proposed": false,
+      "lens": "trust"
+    },
+    {
+      "id": "phase-9-consumers",
+      "title": "Phase 9: more clients, same contract",
+      "description": "Planned MCP, SSH RPC, and Sidecar adapters join Comms Web as clients of the existing API and generated descriptions. Proposed only.",
+      "expanded": [
+        "consumers",
+        "contract"
+      ],
+      "proposed": true,
+      "lens": "structure"
+    }
+  ]
+}
