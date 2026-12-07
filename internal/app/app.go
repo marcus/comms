@@ -35,6 +35,11 @@ var (
 	ErrClosed      = errors.New("store closed")
 )
 
+// IdempotencyRetention is how long a recorded (client_id, request_id) response
+// can be replayed. Purge removes older records; a request repeated after that
+// is executed again.
+const IdempotencyRetention = 24 * time.Hour
+
 type Mutation struct {
 	ClientID  string `json:"client_id,omitempty"`
 	RequestID string `json:"request_id,omitempty"`
