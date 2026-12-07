@@ -257,7 +257,7 @@ Every message includes additive `recipient_ids`: current active subscriber IDs e
 - `comms openapi`: Output OpenAPI 3.1 specification for the HTTP service.
 - `comms capabilities`: Output registered operations and capabilities as JSON.
 - `comms retention status`: View live, expired, and purgeable message counts.
-- `comms purge [--dry-run]`: Purge expired messages from disk.
+- `comms purge [--dry-run]`: Purge expired messages from disk. A purge also drops recorded idempotency responses (`client_id`/`request_id`) older than 24 hours, so no copy of a purged body remains; repeating a request after that window executes it again.
 - `comms export [--output PATH]`: Export state as a deterministic JSONL stream.
 - `comms doctor`: Run system checks on SQLite, sockets, and schema integrity.
 

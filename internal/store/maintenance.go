@@ -60,6 +60,12 @@ func (a *Adapter) Purge(ctx context.Context, req app.PurgeRequest, id domain.Pur
 		if e != nil {
 			return run, e
 		}
+		// A recorded mutation response is a full copy of what it created,
+		// message body included. Keep it only for the replay window, so purged
+		// content does not survive here and the table stays bounded.
+		if _, e = tx.ExecContext(ctx, "DELETE FROM idempotency_keys WHERE created_at<=?", micros(now.Add(-app.IdempotencyRetention))); e != nil {
+			return run, e
+		}
 		_, e = tx.ExecContext(ctx, "UPDATE purge_runs SET completed_at=?,removed_messages=? WHERE id=?", micros(now), run.RemovedMessages, id)
 		return run, e
 	})
