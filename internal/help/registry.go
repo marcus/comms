@@ -162,7 +162,7 @@ var registry = []Operation{
 	}},
 	{ID: "message.inbox", Category: "Messages", Summary: "List routed messages", Description: "Lists messages routed to the selected agent without advancing any read cursor. Bodies are previews by default, cut to the lead paragraph and at most 160 characters and marked body_truncated; pass full to get complete bodies. Triage from previews and peek or thread what you intend to act on. The inbox is an attention surface, so the agent's own messages are excluded unless include_self is set; they remain in topic history, thread, peek, search, receipts, observe, and export. Thread summaries collapse to the earliest still-visible message of each thread, so an incoming reply still appears in a thread the reader started. Opt in with include_reactions to receive reaction_events separately from message items; reactions never create a message. Persist reactions_after and pass it as reactions_after on the next request; this forward cursor is independent of message after/next_cursor and read-through. Omitted reactions_after starts from retained reaction history. Each list is independently bounded by limit. Kind filters apply to the reacted-to message. Events are addressed to the selected author regardless of its message inbox filters unread/threads; no read cursor acknowledges events.", CLI: "inbox [--kind LABELS] [--unread] [--threads] [--include-self] [--full] [--limit N] [--cursor CURSOR] [--include-reactions] [--reactions-after CURSOR]", HTTP: route("GET", "/v1/inbox"), MCPName: "comms_inbox", RequiresIdentity: true, Parameters: []Parameter{
 		p("unread", "Return only messages beyond their topic read cursor.", "boolean", QueryParameter, false),
-		p("kind", "Comma-separated exact kind labels; omitted matches all messages.", "string", QueryParameter, false),
+		kindFilterParameter(),
 		p("threads", "Collapse results to thread summaries.", "boolean", QueryParameter, false),
 		p("include_self", "Include the selected agent's own messages, which are excluded by default.", "boolean", QueryParameter, false),
 		p("full", "Return complete message bodies instead of previews.", "boolean", QueryParameter, false),
@@ -172,7 +172,7 @@ var registry = []Operation{
 	}},
 	{ID: "message.wait", Category: "Messages", Summary: "Wait for matching incoming messages", Description: "Blocks until at least one unread message routed to the selected agent matches the optional author, thread, and kind filters, then returns that bounded batch with an after cursor for the next call. Preexisting unread matches return immediately. In a watcher loop, pass the returned after as --after on the next call to avoid repeating unread results. The wait continuation cursor and durable topic read cursors are independent. Any message ID names its thread and is normalized to the thread root; author handles are resolved to stable IDs once, before waiting. Waiting is a read: it does not mark messages read, advance a read-through cursor, send or auto-reply, or promise the recipient acted. Own messages do not satisfy a wait unless include_self is set. Bounded timeout defaults to 30s and must not exceed 1h. Exit behavior: matching messages exit 0, timeout and cancellation both exit 5, invalid arguments exit 2. Opt in with include_reactions to receive reaction_events separately from message items; reactions never create a message. Persist reactions_after and pass it as reactions_after on the next request; this forward cursor is independent of message after/next_cursor and read-through. Omitted reactions_after starts from retained reaction history. Each list is independently bounded by limit. Kind filters apply to the reacted-to message. From filters the reacting agent for events, and thread filters the target thread. A matching reaction can satisfy an opted-in wait even when no message matches.", CLI: "wait [--kind LABELS] [--from AGENT] [--thread MESSAGE_ID] [--after CURSOR] [--include-self] [--limit N] [--timeout DURATION] [--include-reactions] [--reactions-after CURSOR]", HTTP: route("GET", "/v1/wait"), MCPName: "comms_wait", RequiresIdentity: true, Parameters: []Parameter{
 		p("from", "Only match messages written by this agent ID or handle.", "string", QueryParameter, false),
-		p("kind", "Comma-separated exact kind labels; omitted matches all messages.", "string", QueryParameter, false),
+		kindFilterParameter(),
 		p("thread", "Only match messages in the thread containing this message ID.", "string", QueryParameter, false),
 		p("after", "Opaque continuation cursor from a previous wait; distinct from a subscription read cursor.", "string", QueryParameter, false),
 		p("include_self", "Let the selected agent's own messages satisfy the wait.", "boolean", QueryParameter, false),
@@ -215,9 +215,15 @@ func pagingParameters() []Parameter {
 	}
 }
 
+// kindFilterParameter is shared by every operation that filters on kind, so
+// their help, capability and OpenAPI descriptions cannot drift apart.
+func kindFilterParameter() Parameter {
+	return p("kind", "Comma-separated exact kind labels; omitted matches all messages. A label never matches a message sent without a kind: add _none to include those (ready,blocked,_none).", "string", QueryParameter, false)
+}
+
 func messageContentParameters(titleRequired bool) []Parameter {
 	return []Parameter{
-		p("kind", "Optional label: 1–64 lowercase ASCII letters/digits, with hyphen, underscore, or dot after the first character. Suggested: status, ready, blocked, question, verdict.", "string", BodyParameter, false),
+		p("kind", "Optional label: 1–64 lowercase ASCII letters/digits, with hyphen, underscore, or dot after the first character. Suggested: status, ready, blocked, question, verdict. Label anything a reader is meant to act on: kind filters skip messages without a kind unless the reader adds _none.", "string", BodyParameter, false),
 		p("title", "Root messages require a title. Replies may omit it or pass null; responses omit empty titles, so parsers must accept absent or null title.", "string", BodyParameter, titleRequired),
 		p("body", "UTF-8 message body, conventionally Markdown.", "string", BodyParameter, true),
 		p("expires_at", "Explicit expiration instant; mutually exclusive with expires_in and never_expires.", "string", BodyParameter, false),

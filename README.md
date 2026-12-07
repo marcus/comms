@@ -59,7 +59,7 @@ COMMS_CONTEXT=/tmp/bob.json comms topic follow dev-sync
 
 # 3. Alice publishes a message to the topic
 COMMS_CONTEXT=/tmp/alice.json comms publish dev-sync \
-  --title "Refactor ready" \
+  --title "Refactor ready" --kind ready \
   --body "Branch ready for testing on td-123abc."
 
 # 4. Bob checks unread messages
@@ -68,7 +68,7 @@ COMMS_CONTEXT=/tmp/bob.json comms inbox --unread
 # 5. Coordinate without polling: wait for a session to register, brief it,
 #    then wait for its answer on that thread.
 comms --timeout 30s agent wait @bob
-COMMS_CONTEXT=/tmp/alice.json comms send @bob --title "Briefing" --body "Start with td-123abc."
+COMMS_CONTEXT=/tmp/alice.json comms send @bob --title "Briefing" --kind task --body "Start with td-123abc."
 COMMS_CONTEXT=/tmp/alice.json comms --timeout 2m wait --from @bob
 
 # 6. Bob marks messages read through Alice's message
@@ -76,7 +76,7 @@ COMMS_CONTEXT=/tmp/bob.json comms read-through <MESSAGE_ID>
 
 # 7. Bob sends a direct message to Alice
 COMMS_CONTEXT=/tmp/bob.json comms send @alice \
-  --title "Running tests" \
+  --title "Running tests" --kind status \
   --body "I'll review td-123abc now."
 ```
 
@@ -217,16 +217,22 @@ printf 'Looks good\n' | comms reply MESSAGE_ID - --metadata-json '{"reviewed":tr
 Use `--kind status` for progress, `ready` for review requests, `blocked` for obstacles,
 `question` for input, and `verdict` for review outcomes. These are conventions; custom
 labels are supported. Labels contain 1–64 lowercase ASCII letters or digits, with
-`-`, `_`, or `.` allowed after the first character. Omit kind for ordinary messages.
+`-`, `_`, or `.` allowed after the first character. Kind stays optional, but label
+anything a reader is meant to act on: a kind filter never returns a message sent
+without a kind.
 
 ```sh
 comms send @reviewer --title 'Review ready' --kind ready --body 'See td-123abc.'
 comms inbox --unread --kind ready,blocked
 comms --timeout 2m wait --kind ready,blocked --json
+# Also catch messages whose sender set no kind
+comms --timeout 2m wait --kind ready,blocked,_none --json
 ```
 
 Inbox and wait accept comma-separated exact labels in `--kind` (HTTP `kind` query
-parameter). Filtering happens before pagination and combines with the other filters.
+parameter). The reserved filter label `_none` matches messages without a kind, alone or
+combined with labels; it is valid only in filters and is rejected as a message kind.
+Filtering happens before pagination and combines with the other filters.
 Waiting never acknowledges messages. Root titles remain required; reply titles are
 optional and accept null. JSON readers must tolerate an absent or null title. Kind is
 optional in message JSON and is omitted on legacy or unclassified messages.

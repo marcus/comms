@@ -889,7 +889,8 @@ func (a *Adapter) ReadThroughAll(ctx context.Context, req app.ReadThroughAllRequ
 	})
 }
 
-// Delimiters make membership exact; labels cannot contain commas.
+// Delimiters make membership exact; labels cannot contain commas. A message
+// without a kind is matched only by the reserved filter label.
 func kindPredicate(alias string) string {
-	return "(?='' OR instr(',' || ? || ',', ',' || " + alias + ".kind || ',')>0)"
+	return "(?='' OR instr(',' || ? || ',', ',' || CASE WHEN " + alias + ".kind='' THEN '" + domain.KindFilterNone + "' ELSE " + alias + ".kind END || ',')>0)"
 }
