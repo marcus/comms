@@ -137,12 +137,45 @@ func autoStartEnabled(flagDisabled bool, getenv func(string) string) bool {
 	if getenv == nil {
 		return true
 	}
-	switch strings.ToLower(strings.TrimSpace(getenv("COMMS_AUTO_START"))) {
+	return envEnabled(getenv("COMMS_AUTO_START"))
+}
+
+// envEnabled reads a default-on switch: only an explicit off value disables.
+func envEnabled(value string) bool {
+	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "0", "false", "no", "off":
 		return false
 	default:
 		return true
 	}
+}
+
+// autoPurgePolicy reads the daemon's automatic purge settings. It is on by
+// default; a malformed setting is a usage error rather than a silent default,
+// because the operator asked for something specific about deleting data.
+func autoPurgePolicy(getenv func(string) string) (app.AutoPurgePolicy, error) {
+	if getenv == nil {
+		getenv = func(string) string { return "" }
+	}
+	if !envEnabled(getenv("COMMS_AUTO_PURGE")) {
+		return app.AutoPurgePolicy{}, nil
+	}
+	policy := app.AutoPurgePolicy{Interval: app.DefaultAutoPurgeInterval, Grace: app.DefaultAutoPurgeGrace}
+	if raw := strings.TrimSpace(getenv("COMMS_AUTO_PURGE_INTERVAL")); raw != "" {
+		interval, err := time.ParseDuration(raw)
+		if err != nil || interval < app.MinAutoPurgeInterval {
+			return policy, usage("COMMS_AUTO_PURGE_INTERVAL must be a duration of at least " + app.MinAutoPurgeInterval.String() + ", such as 1h; set COMMS_AUTO_PURGE=off to disable")
+		}
+		policy.Interval = interval
+	}
+	if raw := strings.TrimSpace(getenv("COMMS_AUTO_PURGE_GRACE")); raw != "" {
+		grace, err := time.ParseDuration(raw)
+		if err != nil || grace < 0 {
+			return policy, usage("COMMS_AUTO_PURGE_GRACE must be a non-negative duration, such as 24h or 0")
+		}
+		policy.Grace = grace
+	}
+	return policy, nil
 }
 
 // commandContext bounds the request itself. Waiting commands widen it past

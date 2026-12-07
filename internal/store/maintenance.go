@@ -35,8 +35,14 @@ func (a *Adapter) Purge(ctx context.Context, req app.PurgeRequest, id domain.Pur
 	defer func() { storageErr = translate(storageErr) }()
 	return withMutation(ctx, a, req.Mutation, "purge", now, func(tx *sql.Tx) (app.PurgeRun, error) {
 		run := app.PurgeRun{ID: id, StartedAt: now}
+		// A thread is eligible once every message in it expired at or before
+		// the cutoff. Manual purges use now; the automatic purge moves it back.
+		cutoff := now
+		if req.Before != nil && req.Before.Before(now) {
+			cutoff = *req.Before
+		}
 		var count int64
-		e := tx.QueryRowContext(ctx, "SELECT count(*) FROM messages m WHERE NOT EXISTS(SELECT 1 FROM messages live WHERE live.thread_root_id=m.thread_root_id AND (live.expires_at IS NULL OR live.expires_at>?))", micros(now)).Scan(&count)
+		e := tx.QueryRowContext(ctx, "SELECT count(*) FROM messages m WHERE NOT EXISTS(SELECT 1 FROM messages live WHERE live.thread_root_id=m.thread_root_id AND (live.expires_at IS NULL OR live.expires_at>?))", micros(cutoff)).Scan(&count)
 		if e != nil {
 			return run, e
 		}
@@ -49,10 +55,10 @@ func (a *Adapter) Purge(ctx context.Context, req app.PurgeRequest, id domain.Pur
 		if _, e = tx.ExecContext(ctx, "INSERT INTO purge_runs(id,started_at,removed_messages,error) VALUES(?,?,0,'')", id, micros(now)); e != nil {
 			return run, e
 		}
-		if _, e = tx.ExecContext(ctx, "DELETE FROM messages_fts WHERE message_id IN (SELECT id FROM messages m WHERE NOT EXISTS(SELECT 1 FROM messages live WHERE live.thread_root_id=m.thread_root_id AND (live.expires_at IS NULL OR live.expires_at>?)))", micros(now)); e != nil {
+		if _, e = tx.ExecContext(ctx, "DELETE FROM messages_fts WHERE message_id IN (SELECT id FROM messages m WHERE NOT EXISTS(SELECT 1 FROM messages live WHERE live.thread_root_id=m.thread_root_id AND (live.expires_at IS NULL OR live.expires_at>?)))", micros(cutoff)); e != nil {
 			return run, e
 		}
-		result, e := tx.ExecContext(ctx, "DELETE FROM messages AS m WHERE NOT EXISTS(SELECT 1 FROM messages live WHERE live.thread_root_id=m.thread_root_id AND (live.expires_at IS NULL OR live.expires_at>?))", micros(now))
+		result, e := tx.ExecContext(ctx, "DELETE FROM messages AS m WHERE NOT EXISTS(SELECT 1 FROM messages live WHERE live.thread_root_id=m.thread_root_id AND (live.expires_at IS NULL OR live.expires_at>?))", micros(cutoff))
 		if e != nil {
 			return run, e
 		}

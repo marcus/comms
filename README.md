@@ -262,10 +262,12 @@ Every message includes additive `recipient_ids`: current active subscriber IDs e
 - `comms instructions`: Print agent-focused operational rules and usage instructions.
 - `comms openapi`: Output OpenAPI 3.1 specification for the HTTP service.
 - `comms capabilities`: Output registered operations and capabilities as JSON.
-- `comms retention status`: View live, expired, and purgeable message counts.
-- `comms purge [--dry-run]`: Purge expired messages from disk. A purge also drops recorded idempotency responses (`client_id`/`request_id`) older than 24 hours, so no copy of a purged body remains; repeating a request after that window executes it again.
+- `comms retention status`: View live, expired, and purgeable message counts, the latest purge run (`last_run`), and the daemon's automatic purge policy (`auto_purge`: `enabled`, `interval`, `grace`, and `last_checked_at` once this daemon has checked).
+- `comms purge [--dry-run]`: Purge expired messages from disk now, without the automatic purge's grace period. A purge also drops recorded idempotency responses (`client_id`/`request_id`) older than 24 hours, so no copy of a purged body remains; repeating a request after that window executes it again.
 - `comms export [--output PATH]`: Export state as a deterministic JSONL stream.
-- `comms doctor`: Run system checks on SQLite, sockets, and schema integrity.
+- `comms doctor`: Run system checks on SQLite, sockets, and schema integrity. Informational `auto_purge` and `last_purge` checks show the purge policy and when messages were last removed (`never` if no purge has run).
+
+**Automatic purge.** The daemon purges on its own, so expired messages do not accumulate when nobody runs `comms purge`. It checks at start and then every hour, and removes a thread only when every message in it has been expired for at least 24 hours. Expired ancestors of a live reply are kept, exactly as with a manual purge. A check that finds nothing writes nothing; a check that removes messages records an ordinary purge run and one line in the daemon log. Expired messages were already hidden from normal reads; what changes is that `comms export` no longer carries them indefinitely. Tune or disable this with `COMMS_AUTO_PURGE`, `COMMS_AUTO_PURGE_INTERVAL` and `COMMS_AUTO_PURGE_GRACE` in the daemon's environment (see Environment). The policy is read at daemon start: restart the daemon to change it.
 
 ---
 
@@ -282,6 +284,9 @@ These are the variables read by the comms application on macOS and Linux. Empty 
 | `COMMS_SOCKET` | Exact Unix socket path for clients and the daemon. Global `--socket PATH` takes precedence. Otherwise use `$XDG_RUNTIME_DIR/comms/comms.sock`, or `comms.sock` in the resolved state directory when `XDG_RUNTIME_DIR` is empty. The variable is singular; `COMMS_SOCKETS` is not read. |
 | `XDG_RUNTIME_DIR` | Socket base directory when neither `--socket` nor `COMMS_SOCKET` is set. Overrides the state-directory socket fallback, even when `COMMS_STATE_DIR` is set. Does not move the database, log or identity files. |
 | `COMMS_AUTO_START` | Enabled by default. `0`, `false`, `no` or `off` disable ordinary-command auto-start and automatic upgrade replacement (case-insensitive, surrounding whitespace ignored). Other values enable it. `--no-auto-start` takes precedence; explicit `serve` and `restart` remain explicit lifecycle commands. Status/health/hello/doctor/stop never auto-start a service. |
+| `COMMS_AUTO_PURGE` | Automatic purge in the daemon (`comms serve`, including auto-started and supervised launches). Enabled by default. `0`, `false`, `no` or `off` disable it (case-insensitive, surrounding whitespace ignored); other values enable it. Read once at daemon start. Manual `comms purge` works either way. |
+| `COMMS_AUTO_PURGE_INTERVAL` | Time between automatic purge checks as a Go duration, default `1h`, minimum `1m`. The first check runs at daemon start. An invalid value makes `serve` fail with `invalid_argument`. Ignored when `COMMS_AUTO_PURGE` is off. |
+| `COMMS_AUTO_PURGE_GRACE` | How long a thread stays on disk after its last message expired before the automatic purge removes it, as a Go duration, default `24h`. `0` removes threads as soon as they are purgeable; negative values are invalid. Does not change expiry, visibility or manual `comms purge`. |
 | `COMMS_AGENT_ID` | Agent ID or handle selected for identity-consuming commands when `--as AGENT` is absent. Overrides identity from context files. Does not choose the context file written by `join`. |
 | `COMMS_CONTEXT` | Exact identity context file. `join --context PATH` takes precedence for that join. Without either, use a session-scoped file under the resolved state directory, or `context.json` there when no session selector is available. Reading commands prefer `--as`, then `COMMS_AGENT_ID`, then the selected context. |
 | `COMMS_SESSION` | Explicit harness-neutral session scope for implicit identity files under `STATE_DIR/sessions/`. Overrides conversation and tmux detection. Unset means try `CODEX_THREAD_ID`, then a tmux pane, then the machine-wide context file. |
