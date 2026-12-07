@@ -134,6 +134,13 @@ func newHandler(service *app.Service, life Lifecycle, unix bool) http.Handler {
 		mux.HandleFunc("POST /v1/admin/shutdown", h.shutdown)
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// An empty identifier leaves an empty path segment. The mux would
+		// answer that with a redirect or a neighbouring route, which a client
+		// cannot tell from a server fault, so name the missing value instead.
+		if name, empty := h.emptyPathParameter(r.URL.EscapedPath()); empty {
+			h.respond(w, nil, fmt.Errorf("%w: %s is required", domain.ErrInvalid, name))
+			return
+		}
 		operation, pathKnown := h.findOperation(r)
 		if operation == nil {
 			if pathKnown {
@@ -167,6 +174,45 @@ func (h *Handler) findOperation(r *http.Request) (*help.Operation, bool) {
 		}
 	}
 	return nil, pathKnown
+}
+
+// emptyPathParameter reports the path parameter of a registered route that the
+// request left empty, such as the message in /v1/messages//reactions. It takes
+// the escaped path, where a slash inside an identifier is still %2F.
+func (h *Handler) emptyPathParameter(path string) (string, bool) {
+	if !strings.Contains(path, "//") && !strings.HasSuffix(path, "/") {
+		return "", false
+	}
+	got := strings.Split(strings.TrimPrefix(path, "/"), "/")
+	for _, candidate := range help.Operations() {
+		if candidate.HTTP == nil || (candidate.UnixOnly && !h.unix) {
+			continue
+		}
+		want := strings.Split(strings.Trim(candidate.HTTP.Path, "/"), "/")
+		if len(want) != len(got) {
+			continue
+		}
+		name, matched := "", true
+		for i := range want {
+			if strings.HasPrefix(want[i], "{") && strings.HasSuffix(want[i], "}") {
+				if got[i] == "" && name == "" {
+					name = strings.Trim(want[i], "{}")
+				}
+				continue
+			}
+			if want[i] != got[i] {
+				matched = false
+				break
+			}
+		}
+		if matched && name != "" {
+			if name == "message" {
+				name = "message id"
+			}
+			return name, true
+		}
+	}
+	return "", false
 }
 
 func validateQueryBoundary(r *http.Request, operation help.Operation) error {

@@ -382,25 +382,36 @@ func renderOperationHelp(program string, op Operation) string {
 	return b.String()
 }
 
+// formatParameterLabel names a parameter the way the command line accepts it.
+// A flag is shown only when the synopsis has it; a parameter the CLI takes as a
+// positional is shown as that positional, never as an invented flag.
 func formatParameterLabel(p Parameter, cliSynopsis string) string {
-	if p.Location == PathParameter {
-		return strings.ToUpper(p.Name) + " (positional)"
+	if p.CLI != "" && !strings.HasPrefix(p.CLI, "-") {
+		return p.CLI + " (positional)"
 	}
 	flagName := "--" + strings.ReplaceAll(p.Name, "_", "-")
+	if p.CLI != "" {
+		flagName = p.CLI
+	}
 	if p.Name == "metadata" && strings.Contains(cliSynopsis, "--metadata-json") {
 		return "--metadata-json JSON"
+	}
+	positional := synopsisPositional(p.Name, cliSynopsis)
+	if p.Location == PathParameter {
+		if positional == "" {
+			positional = strings.ToUpper(p.Name)
+		}
+		return positional + " (positional)"
+	}
+	value, isFlag := synopsisFlag(flagName, cliSynopsis)
+	if !isFlag && positional != "" {
+		return positional + " (positional)"
 	}
 	if p.Type == "boolean" {
 		return flagName
 	}
-	idx := strings.Index(cliSynopsis, flagName+" ")
-	if idx != -1 {
-		rest := cliSynopsis[idx:]
-		fields := strings.Fields(rest)
-		if len(fields) >= 2 {
-			cleanField := strings.TrimRight(fields[1], "]")
-			return flagName + " " + cleanField
-		}
+	if value != "" {
+		return flagName + " " + value
 	}
 	switch p.Type {
 	case "integer":
@@ -416,6 +427,44 @@ func formatParameterLabel(p Parameter, cliSynopsis string) string {
 	default:
 		return flagName
 	}
+}
+
+// synopsisWords splits a CLI synopsis into words without grouping punctuation.
+func synopsisWords(cliSynopsis string) []string {
+	return strings.Fields(strings.NewReplacer("[", " ", "]", " ", "|", " ").Replace(cliSynopsis))
+}
+
+// synopsisFlag reports whether the synopsis has the flag, and its value
+// placeholder when it takes one.
+func synopsisFlag(flagName, cliSynopsis string) (string, bool) {
+	words := synopsisWords(cliSynopsis)
+	for i, word := range words {
+		if word != flagName {
+			continue
+		}
+		if i+1 < len(words) && !strings.HasPrefix(words[i+1], "-") {
+			return words[i+1], true
+		}
+		return "", true
+	}
+	return "", false
+}
+
+// synopsisPositional finds the positional placeholder for a parameter: NAME,
+// NAME_ID or @NAME, skipping flag value placeholders such as --topic TOPIC.
+func synopsisPositional(name, cliSynopsis string) string {
+	want := strings.ToUpper(name)
+	words := synopsisWords(cliSynopsis)
+	for i, word := range words {
+		if i > 0 && strings.HasPrefix(words[i-1], "--") {
+			continue
+		}
+		bare := strings.TrimPrefix(word, "@")
+		if bare == want || strings.HasPrefix(bare, want+"_") {
+			return word
+		}
+	}
+	return ""
 }
 
 func renderGroupHelp(program string, group string, ops []Operation) string {

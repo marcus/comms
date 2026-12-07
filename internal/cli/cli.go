@@ -860,7 +860,7 @@ func (r *runner) react(args []string) error {
 		return usage(err.Error())
 	}
 	if fs.NArg() != 0 {
-		return usage("unexpected react arguments")
+		return usage("react requires MESSAGE_ID REACTION [--remove]; the reaction is positional, not a flag")
 	}
 	return r.mutate(http.MethodPost, "/v1/messages/"+url.PathEscape(args[0])+"/reactions", map[string]any{"reaction": args[1], "remove": *remove}, true)
 }
