@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -819,5 +820,37 @@ func TestBlackBoxMessageKinds(t *testing.T) {
 	// The JSON response preserves the optional reply-title contract.
 	if _, present := ready["title"]; present {
 		t.Fatalf("reply title unexpectedly present: %#v", ready)
+	}
+
+	// An unlabelled message is skipped by label filters and selected by the
+	// reserved filter label, alone or combined.
+	plain := runJSON(t, socket, sendEnv, "send", "@reader", "--title", "review ready", "--body", "sender set no kind")
+	if _, present := plain["kind"]; present {
+		t.Fatalf("unlabelled message carries kind: %#v", plain)
+	}
+	for _, tc := range []struct {
+		args []string
+		want []any
+	}{
+		{[]string{"inbox", "--kind", "ready,blocked"}, []any{blocked["id"], ready["id"]}},
+		{[]string{"inbox", "--kind", "_none"}, []any{plain["id"]}},
+		{[]string{"inbox", "--kind", "ready,blocked,_none"}, []any{plain["id"], blocked["id"], ready["id"]}},
+		{[]string{"wait", "--kind", "_none", "--from", "@sender"}, []any{plain["id"]}},
+		{[]string{"wait", "--kind", "blocked,_none"}, []any{blocked["id"], plain["id"]}},
+	} {
+		var got []any
+		for _, item := range arrayValue(t, runJSON(t, socket, readEnv, tc.args...), "items") {
+			got = append(got, item.(map[string]any)["id"])
+		}
+		if !reflect.DeepEqual(got, tc.want) {
+			t.Fatalf("%v got %v want %v", tc.args, got, tc.want)
+		}
+	}
+	// The reserved label is a filter, never a message kind; the stable error
+	// contract tells the caller what to do instead.
+	var stdout, stderr bytes.Buffer
+	code := Run(Env{Args: []string{"--socket", socket, "--json", "send", "@reader", "--title", "bad", "--kind", "_none", "--body", "x"}, Stdout: &stdout, Stderr: &stderr, Getenv: func(key string) string { return sendEnv[key] }})
+	if code != 2 || stdout.Len() != 0 || !strings.Contains(stderr.String(), `"code":"invalid_argument"`) || !strings.Contains(stderr.String(), "reserved for filters") {
+		t.Fatalf("reserved kind: code=%d stdout=%q stderr=%q", code, stdout.String(), stderr.String())
 	}
 }

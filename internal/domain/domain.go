@@ -389,10 +389,17 @@ func TruncateUTF8Bytes(value string, max int) string {
 
 func DefaultExpiry(created time.Time) *time.Time { v := created.UTC().Add(DefaultRetention); return &v }
 
+// KindFilterNone is the reserved filter label that selects messages without a
+// kind. It cannot collide with a stored label, which never starts with '_'.
+const KindFilterNone = "_none"
+
 // ValidateMessageKind accepts optional labels without restricting their vocabulary.
 func ValidateMessageKind(kind string) error {
 	if kind == "" {
 		return nil
+	}
+	if kind == KindFilterNone {
+		return fmt.Errorf("%w: kind %s is reserved for filters, where it matches messages without a kind; omit the kind to send an unlabelled message", ErrInvalid, KindFilterNone)
 	}
 	if len(kind) > 64 {
 		return fmt.Errorf("%w: kind exceeds 64 bytes", ErrInvalid)
@@ -406,7 +413,8 @@ func ValidateMessageKind(kind string) error {
 	return nil
 }
 
-// ValidateMessageKinds validates a comma-separated filter; empty means all kinds.
+// ValidateMessageKinds validates a comma-separated filter; empty means all
+// kinds, and KindFilterNone selects messages without one.
 func ValidateMessageKinds(kinds string) error {
 	if kinds == "" {
 		return nil
@@ -416,7 +424,10 @@ func ValidateMessageKinds(kinds string) error {
 	}
 	for _, kind := range strings.Split(kinds, ",") {
 		if kind == "" {
-			return fmt.Errorf("%w: kind filter contains an empty label", ErrInvalid)
+			return fmt.Errorf("%w: kind filter contains an empty label; use %s to match messages without a kind", ErrInvalid, KindFilterNone)
+		}
+		if kind == KindFilterNone {
+			continue
 		}
 		if err := ValidateMessageKind(kind); err != nil {
 			return err
