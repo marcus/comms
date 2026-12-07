@@ -1263,6 +1263,12 @@ func renderHuman(w io.Writer, value any, compact bool) error {
 				return renderMessage(w, v, compact)
 			}
 			if name, _ := v["name"].(string); name != "" {
+				// A direct or group topic's name encodes stable IDs; show
+				// who is in it and keep the stable topic ID.
+				if handles := participantHandles(v); handles != "" {
+					_, err := fmt.Fprintf(w, "%s (%v)\t%s\n", handles, v["kind"], id)
+					return err
+				}
 				_, err := fmt.Fprintf(w, "%s\t%s\n", name, id)
 				return err
 			}
@@ -1309,6 +1315,22 @@ func renderHuman(w io.Writer, value any, compact bool) error {
 	}
 }
 
+// participantHandles renders the additive participants list of a direct or
+// group topic as "@ada, @brook"; it is empty for public topics and for older
+// services that do not send the list.
+func participantHandles(topic map[string]any) string {
+	participants, _ := topic["participants"].([]any)
+	handles := make([]string, 0, len(participants))
+	for _, raw := range participants {
+		if participant, ok := raw.(map[string]any); ok {
+			if handle, _ := participant["handle"].(string); handle != "" {
+				handles = append(handles, "@"+handle)
+			}
+		}
+	}
+	return strings.Join(handles, ", ")
+}
+
 func renderMessage(w io.Writer, v map[string]any, compact bool) error {
 	id, _ := v["id"].(string)
 	seq := v["sequence"]
@@ -1330,7 +1352,11 @@ func renderMessage(w io.Writer, v map[string]any, compact bool) error {
 	if topicID != "" {
 		topicLabel := "topic:" + topicID
 		if topic, ok := v["topic"].(map[string]any); ok {
-			topicLabel += fmt.Sprintf(" (%v; %v)", topic["name"], topic["kind"])
+			label := topic["name"]
+			if handles := participantHandles(topic); handles != "" {
+				label = handles
+			}
+			topicLabel += fmt.Sprintf(" (%v; %v)", label, topic["kind"])
 		}
 		headerParts = append(headerParts, topicLabel)
 	}

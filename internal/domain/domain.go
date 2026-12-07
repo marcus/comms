@@ -189,6 +189,16 @@ type Topic struct {
 	CreatedAt    time.Time  `json:"created_at"`
 	UpdatedAt    time.Time  `json:"updated_at"`
 	ArchivedAt   *time.Time `json:"archived_at,omitempty"`
+	// Participants is read-time presentation for direct and group topics; it
+	// is never persisted and is absent on public topics.
+	Participants []TopicParticipant `json:"participants,omitempty"`
+}
+
+// TopicParticipant pairs a fixed conversation member's stable ID with its
+// current handle, so readers need not decode IDs from a direct topic name.
+type TopicParticipant struct {
+	ID     AgentID `json:"id"`
+	Handle string  `json:"handle"`
 }
 
 func (t Topic) Validate() error {
@@ -233,6 +243,9 @@ type MessageTopic struct {
 	ID   TopicID   `json:"id"`
 	Name string    `json:"name"`
 	Kind TopicKind `json:"kind"`
+	// Participants lists direct/group members with current handles, ordered by
+	// stable ID. Like AuthorHandle it is resolved at read time.
+	Participants []TopicParticipant `json:"participants,omitempty"`
 }
 
 // Reaction is an annotation, not a message or a read receipt.

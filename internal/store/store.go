@@ -549,11 +549,46 @@ func resolveAgent(ctx context.Context, q interface {
 	return agent, nil
 }
 func scanTopic(s interface{ Scan(...any) error }) (domain.Topic, error) {
+	return scanTopicColumns(s)
+}
+
+// scanTopicWithParticipants reads topicCols followed by one
+// topicParticipantsExpr column.
+func scanTopicWithParticipants(s interface{ Scan(...any) error }) (domain.Topic, error) {
+	var participants sql.NullString
+	t, e := scanTopicColumns(s, &participants)
+	if e != nil {
+		return t, e
+	}
+	t.Participants, e = decodeParticipants(participants)
+	return t, e
+}
+
+// topicParticipantsExpr projects the fixed members of a direct or group topic
+// as a JSON array of {id, handle} ordered by stable ID, from the same
+// membership GetTopic reports. CASE evaluates lazily, so a public topic costs
+// no membership lookup and yields NULL.
+func topicParticipantsExpr(kind, topicID string) string {
+	return "CASE WHEN " + kind + "='public' THEN NULL ELSE (SELECT json_group_array(json_object('id',id,'handle',handle)) FROM (SELECT pa.id,pa.handle FROM agents pa JOIN subscriptions ps ON ps.agent_id=pa.id WHERE ps.topic_id=" + topicID + " ORDER BY pa.id)) END"
+}
+
+func decodeParticipants(raw sql.NullString) ([]domain.TopicParticipant, error) {
+	if !raw.Valid {
+		return nil, nil
+	}
+	var out []domain.TopicParticipant
+	if e := json.Unmarshal([]byte(raw.String), &out); e != nil {
+		return nil, e
+	}
+	return out, nil
+}
+
+func scanTopicColumns(s interface{ Scan(...any) error }, extra ...any) (domain.Topic, error) {
 	var t domain.Topic
 	var kind string
 	var created, updated int64
 	var archived sql.NullInt64
-	e := s.Scan(&t.ID, &t.Name, &kind, &t.Description, &t.NextSequence, &created, &updated, &archived)
+	e := s.Scan(append([]any{&t.ID, &t.Name, &kind, &t.Description, &t.NextSequence, &created, &updated, &archived}, extra...)...)
 	t.Kind = domain.TopicKind(kind)
 	t.CreatedAt = timeFrom(created)
 	t.UpdatedAt = timeFrom(updated)

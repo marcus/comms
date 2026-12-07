@@ -326,7 +326,7 @@ func (a *Adapter) ListTopics(ctx context.Context, req app.TopicListRequest, agen
 	if e != nil {
 		return app.Page[domain.Topic]{}, e
 	}
-	query := "SELECT " + topicCols + " FROM topics t WHERE (? OR archived_at IS NULL) AND (kind='public' OR (? AND EXISTS(SELECT 1 FROM subscriptions s JOIN agents a ON a.id=s.agent_id WHERE s.topic_id=t.id AND a.id=?))) AND (?='' OR name_key>? OR (name_key=? AND id>?)) ORDER BY name_key,id LIMIT ?"
+	query := "SELECT " + topicCols + ", " + topicParticipantsExpr("t.kind", "t.id") + " FROM topics t WHERE (? OR archived_at IS NULL) AND (kind='public' OR (? AND EXISTS(SELECT 1 FROM subscriptions s JOIN agents a ON a.id=s.agent_id WHERE s.topic_id=t.id AND a.id=?))) AND (?='' OR name_key>? OR (name_key=? AND id>?)) ORDER BY name_key,id LIMIT ?"
 	rows, e := a.read.QueryContext(ctx, query, req.IncludeArchived, req.IncludeDirect, agent, p[0], p[0], p[0], p[1], req.Limit+1)
 	if e != nil {
 		return app.Page[domain.Topic]{}, e
@@ -334,7 +334,7 @@ func (a *Adapter) ListTopics(ctx context.Context, req app.TopicListRequest, agen
 	defer func() { _ = rows.Close() }()
 	out := app.Page[domain.Topic]{Items: []domain.Topic{}}
 	for rows.Next() {
-		t, e := scanTopic(rows)
+		t, e := scanTopicWithParticipants(rows)
 		if e != nil {
 			return out, e
 		}
@@ -495,6 +495,7 @@ func (a *Adapter) GetTopic(ctx context.Context, ref string) (_ app.TopicDetails,
 			return out, err
 		}
 		out.Members = append(out.Members, agent)
+		out.Participants = append(out.Participants, domain.TopicParticipant{ID: agent.ID, Handle: agent.Handle})
 	}
 	return out, rows.Err()
 }

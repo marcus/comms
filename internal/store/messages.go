@@ -21,11 +21,14 @@ const messageCols = "id,topic_id,sequence,author_id,author_context_json,title,bo
 func scanMessage(s interface{ Scan(...any) error }) (domain.Message, error) {
 	var m domain.Message
 	var authorJSON, recipientsJSON, reactionsJSON string
-	var parent, metadata sql.NullString
+	var parent, metadata, participants sql.NullString
 	var created int64
 	var expires sql.NullInt64
-	e := s.Scan(&m.ID, &m.TopicID, &m.Sequence, &m.AuthorID, &authorJSON, &m.Title, &m.Body, &parent, &m.ThreadRootID, &created, &expires, &metadata, &m.Kind, &m.AuthorHandle, &m.AuthorDisplayName, &m.Topic.Name, &m.Topic.Kind, &recipientsJSON, &reactionsJSON)
+	e := s.Scan(&m.ID, &m.TopicID, &m.Sequence, &m.AuthorID, &authorJSON, &m.Title, &m.Body, &parent, &m.ThreadRootID, &created, &expires, &metadata, &m.Kind, &m.AuthorHandle, &m.AuthorDisplayName, &m.Topic.Name, &m.Topic.Kind, &recipientsJSON, &reactionsJSON, &participants)
 	if e != nil {
+		return m, e
+	}
+	if m.Topic.Participants, e = decodeParticipants(participants); e != nil {
 		return m, e
 	}
 	if e = json.Unmarshal([]byte(authorJSON), &m.AuthorContext); e != nil {
@@ -795,7 +798,7 @@ func prefixedMessageCols(alias string) string {
 	for i := range parts {
 		parts[i] = alias + "." + parts[i]
 	}
-	return strings.Join(parts, ",") + ", (SELECT handle FROM agents WHERE agents.id=" + alias + ".author_id), (SELECT display_name FROM agents WHERE agents.id=" + alias + ".author_id), (SELECT name FROM topics WHERE topics.id=" + alias + ".topic_id), (SELECT kind FROM topics WHERE topics.id=" + alias + ".topic_id), (SELECT json_group_array(agent_id) FROM (SELECT s.agent_id FROM subscriptions s JOIN agents a ON a.id=s.agent_id WHERE s.topic_id=" + alias + ".topic_id AND s.unfollowed_at IS NULL AND a.retired_at IS NULL AND s.agent_id<>" + alias + ".author_id ORDER BY s.agent_id))" + ", (SELECT json_group_array(json_object('reaction',reaction,'agent_id',agent_id,'created_at',created_at)) FROM (SELECT reaction,agent_id,created_at FROM message_reactions WHERE message_id=" + alias + ".id ORDER BY created_at,agent_id,reaction))"
+	return strings.Join(parts, ",") + ", (SELECT handle FROM agents WHERE agents.id=" + alias + ".author_id), (SELECT display_name FROM agents WHERE agents.id=" + alias + ".author_id), (SELECT name FROM topics WHERE topics.id=" + alias + ".topic_id), (SELECT kind FROM topics WHERE topics.id=" + alias + ".topic_id), (SELECT json_group_array(agent_id) FROM (SELECT s.agent_id FROM subscriptions s JOIN agents a ON a.id=s.agent_id WHERE s.topic_id=" + alias + ".topic_id AND s.unfollowed_at IS NULL AND a.retired_at IS NULL AND s.agent_id<>" + alias + ".author_id ORDER BY s.agent_id))" + ", (SELECT json_group_array(json_object('reaction',reaction,'agent_id',agent_id,'created_at',created_at)) FROM (SELECT reaction,agent_id,created_at FROM message_reactions WHERE message_id=" + alias + ".id ORDER BY created_at,agent_id,reaction))" + ", (SELECT " + topicParticipantsExpr("pt.kind", "pt.id") + " FROM topics pt WHERE pt.id=" + alias + ".topic_id)"
 }
 func prefixedAgentCols(alias string) string {
 	parts := strings.Split(agentCols, ",")
