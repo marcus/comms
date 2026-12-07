@@ -117,12 +117,12 @@ func (a *Adapter) Snapshot(ctx context.Context) (_ app.Snapshot, storageErr erro
 		out.AgentExternalRefs = append(out.AgentExternalRefs, v)
 	}
 	_ = rows.Close()
-	rows, e = a.read.QueryContext(ctx, "SELECT "+topicCols+" FROM topics ORDER BY id")
+	rows, e = a.read.QueryContext(ctx, "SELECT "+topicCols+", "+topicParticipantsExpr("topics.kind", "topics.id")+" FROM topics ORDER BY id")
 	if e != nil {
 		return out, e
 	}
 	for rows.Next() {
-		v, e := scanTopic(rows)
+		v, e := scanTopicWithParticipants(rows)
 		if e != nil {
 			_ = rows.Close()
 			return out, e
