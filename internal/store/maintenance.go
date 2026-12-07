@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"time"
 
@@ -13,19 +14,26 @@ import (
 func (a *Adapter) RetentionStatus(ctx context.Context, now time.Time) (_ app.RetentionStatus, storageErr error) {
 	defer func() { storageErr = translate(storageErr) }()
 	var out app.RetentionStatus
-	e := a.read.QueryRowContext(ctx, "SELECT COALESCE(sum(CASE WHEN expires_at IS NULL OR expires_at>? THEN 1 ELSE 0 END),0),COALESCE(sum(CASE WHEN expires_at<=? THEN 1 ELSE 0 END),0),COALESCE(sum(CASE WHEN NOT EXISTS(SELECT 1 FROM messages live WHERE live.thread_root_id=messages.thread_root_id AND (live.expires_at IS NULL OR live.expires_at>?)) THEN 1 ELSE 0 END),0) FROM messages", micros(now), micros(now), micros(now)).Scan(&out.LiveMessages, &out.ExpiredMessages, &out.PurgeableMessages)
+	// One read transaction gives the counts and the latest run the same
+	// snapshot, so a purge committing in between cannot tear the status.
+	tx, e := a.read.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if e != nil {
+		return out, e
+	}
+	defer func() { _ = tx.Rollback() }()
+	e = tx.QueryRowContext(ctx, "SELECT COALESCE(sum(CASE WHEN expires_at IS NULL OR expires_at>? THEN 1 ELSE 0 END),0),COALESCE(sum(CASE WHEN expires_at<=? THEN 1 ELSE 0 END),0),COALESCE(sum(CASE WHEN NOT EXISTS(SELECT 1 FROM messages live WHERE live.thread_root_id=messages.thread_root_id AND (live.expires_at IS NULL OR live.expires_at>?)) THEN 1 ELSE 0 END),0) FROM messages", micros(now), micros(now), micros(now)).Scan(&out.LiveMessages, &out.ExpiredMessages, &out.PurgeableMessages)
 	if e != nil {
 		return out, e
 	}
 	var run app.PurgeRun
 	var started int64
 	var completed sql.NullInt64
-	e = a.read.QueryRowContext(ctx, "SELECT id,started_at,completed_at,removed_messages,error FROM purge_runs ORDER BY started_at DESC,id DESC LIMIT 1").Scan(&run.ID, &started, &completed, &run.RemovedMessages, &run.Error)
+	e = tx.QueryRowContext(ctx, "SELECT id,started_at,completed_at,removed_messages,error FROM purge_runs ORDER BY started_at DESC,id DESC LIMIT 1").Scan(&run.ID, &started, &completed, &run.RemovedMessages, &run.Error)
 	if e == nil {
 		run.StartedAt = timeFrom(started)
 		run.CompletedAt = nullableTime(completed)
 		out.LastRun = &run
-	} else if e != sql.ErrNoRows {
+	} else if !errors.Is(e, sql.ErrNoRows) {
 		return out, e
 	}
 	return out, nil
