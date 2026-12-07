@@ -277,9 +277,12 @@ func (r *runner) serve(args []string) error {
 	if *supervised {
 		mode = service.LaunchModeSupervised
 	}
+	purgePolicy, err := autoPurgePolicy(r.env.Getenv)
+	if err != nil {
+		return err
+	}
 	path := *socket
 	if path == "" {
-		var err error
 		path, err = service.ResolveSocketPath(true)
 		if err != nil {
 			return err
@@ -292,7 +295,7 @@ func (r *runner) serve(args []string) error {
 			_, _ = fmt.Fprintf(r.env.Stdout, "comms: serving on http://%s\n", *listen)
 		}
 	}
-	return service.Run(r.env.Context, service.Config{DatabasePath: *database, SocketPath: path, Listen: *listen, LaunchMode: mode})
+	return service.Run(r.env.Context, service.Config{DatabasePath: *database, SocketPath: path, Listen: *listen, LaunchMode: mode, AutoPurge: purgePolicy, Log: r.env.Stderr})
 }
 
 func (r *runner) status(args []string) error {

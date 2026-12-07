@@ -5,11 +5,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/marcus/comms/internal/app"
@@ -27,6 +29,12 @@ type Config struct {
 	ReadPoolSize int
 	WriterQueue  int
 	LaunchMode   LaunchMode
+	// AutoPurge is the automatic purge policy. The zero value is disabled;
+	// `comms serve` fills it from the environment.
+	AutoPurge app.AutoPurgePolicy
+	// Log receives background maintenance reports. Nil means os.Stderr, which
+	// a CLI-managed daemon redirects to server.log.
+	Log io.Writer
 }
 
 func ResolveSocketPath(create bool) (string, error) {
@@ -92,6 +100,9 @@ func Run(ctx context.Context, cfg Config) error {
 	// The recorder must drain before the store closes, so every return path
 	// closes the application first.
 	defer func() { _ = application.Close() }()
+	if err = application.SetAutoPurgePolicy(cfg.AutoPurge); err != nil {
+		return err
+	}
 	var handler http.Handler
 	if cfg.Listen != "" {
 		handler = httpapi.NewTCPHandler(application, life)
@@ -119,6 +130,11 @@ func Run(ctx context.Context, cfg Config) error {
 		cleanup()
 	}()
 
+	// Deferred after the close above, so on every return path the purge loop
+	// has stopped before the application and store close underneath it.
+	stopAutoPurge := startAutoPurge(application, cfg)
+	defer stopAutoPurge()
+
 	life.ready.Store(true)
 	serveResult := make(chan error, 1)
 	go func() {
@@ -135,6 +151,7 @@ func Run(ctx context.Context, cfg Config) error {
 	case <-life.Done():
 	}
 	life.stopping.Store(true)
+	stopAutoPurge()
 	stopServing()
 	shutdownContext, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
@@ -144,6 +161,50 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	serveErr := <-serveResult
 	return errors.Join(shutdownErr, serveErr)
+}
+
+// startAutoPurge runs the automatic purge for the life of the service: one
+// pass right away, then one per interval. A failed pass is logged and retried
+// at the next tick; it never stops the service. The returned stop function
+// cancels an in-flight pass, waits for the loop to exit, and is idempotent.
+func startAutoPurge(application *app.Service, cfg Config) func() {
+	if !cfg.AutoPurge.Enabled() {
+		return func() {}
+	}
+	logTo := cfg.Log
+	if logTo == nil {
+		logTo = os.Stderr
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		ticker := time.NewTicker(cfg.AutoPurge.Interval)
+		defer ticker.Stop()
+		for {
+			run, purged, err := application.AutoPurge(ctx)
+			switch {
+			case ctx.Err() != nil:
+				return
+			case err != nil:
+				_, _ = fmt.Fprintf(logTo, "comms: automatic purge failed: %s\n", app.PublicErrorMessage(err))
+			case purged:
+				_, _ = fmt.Fprintf(logTo, "comms: automatic purge removed %d expired messages\n", run.RemovedMessages)
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-ticker.C:
+			}
+		}
+	}()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			cancel()
+			<-done
+		})
+	}
 }
 
 func refuseInstalledSupervisor(cfg Config) error {

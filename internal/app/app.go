@@ -464,10 +464,17 @@ type RetentionStatus struct {
 	ExpiredMessages   int64     `json:"expired_messages"`
 	PurgeableMessages int64     `json:"purgeable_messages"`
 	LastRun           *PurgeRun `json:"last_run,omitempty"`
+	// AutoPurge reports the daemon's automatic purge policy. It is process
+	// state, not stored data, so the store adapter leaves it empty.
+	AutoPurge AutoPurgeStatus `json:"auto_purge"`
 }
 type PurgeRequest struct {
 	Mutation
 	DryRun bool `json:"dry_run,omitempty"`
+	// Before moves the eligibility cutoff earlier than now: a thread is removed
+	// only when every message in it expired at or before this time. It is set
+	// by the automatic purge and is never read from a request body.
+	Before *time.Time `json:"-"`
 }
 type PurgeRun struct {
 	ID              domain.PurgeRunID `json:"id"`
@@ -573,6 +580,7 @@ type Service struct {
 	messageEvents Notifier
 	retrievals    *RetrievalRecorder
 	activity      activityRegistry
+	autoPurge     autoPurgeState
 }
 
 // AgentEvents and MessageEvents expose the service's own change signals. Every
@@ -1229,7 +1237,9 @@ func (s *Service) Observe(ctx context.Context, req ObserveRequest) (ObserveRespo
 	}
 }
 func (s *Service) RetentionStatus(ctx context.Context) (RetentionStatus, error) {
-	return s.maintenance.RetentionStatus(ctx, s.clock.Now())
+	status, err := s.maintenance.RetentionStatus(ctx, s.clock.Now())
+	status.AutoPurge = s.autoPurge.status()
+	return status, err
 }
 func (s *Service) Purge(ctx context.Context, req PurgeRequest) (PurgeRun, error) {
 	if e := req.Validate(); e != nil {
@@ -1253,6 +1263,19 @@ func (s *Service) Doctor(ctx context.Context) (DoctorReport, error) {
 	}
 	if report.Checks == nil {
 		report.Checks = map[string]string{}
+	}
+	// Purge bookkeeping is informational: a store nobody has purged is not
+	// unhealthy, but an operator should be able to see that from here.
+	report.Checks["auto_purge"] = s.autoPurge.status().summary()
+	report.Checks["last_purge"] = "never"
+	if retention, retentionErr := s.maintenance.RetentionStatus(ctx, s.clock.Now()); retentionErr != nil {
+		report.Checks["last_purge"] = "unknown"
+	} else if run := retention.LastRun; run != nil {
+		at := run.StartedAt
+		if run.CompletedAt != nil {
+			at = *run.CompletedAt
+		}
+		report.Checks["last_purge"] = fmt.Sprintf("%s removed=%d", at.UTC().Format(time.RFC3339), run.RemovedMessages)
 	}
 	stats := s.retrievals.Stats()
 	report.Checks["retrieval_recorder"] = fmt.Sprintf("pending=%d dropped=%d overloaded=%d", stats.Pending, stats.Dropped, stats.Overloaded)
